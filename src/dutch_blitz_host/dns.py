@@ -483,6 +483,11 @@ def _doh_ready(
         authoritative = None
     if authoritative is None:
         return True, False
+    # Cloudflare is authoritative for the zone now. The Route 53 hosted zone
+    # still exists but has no blitz record, so an empty Route 53 answer says
+    # nothing. Only a Route 53 answer with a different address blocks.
+    if not authoritative:
+        return True, False
     if not a_records_match(authoritative, expected_ip):
         return False, False
     return True, True

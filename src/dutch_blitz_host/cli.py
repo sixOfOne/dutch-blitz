@@ -23,6 +23,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from dutch_blitz_host.backup import BACKUP_STACK, NIGHT_STACK, destroy_plan
+from dutch_blitz_host.cloudflare_dns import (
+    CloudflareDns,
+    CloudflareError,
+    game_night_record,
+    homelab_record,
+    load_token,
+)
 from dutch_blitz_host.dns import wait_for_a_record
 from dutch_blitz_host.envfile import assert_deployable, merged_env, redact
 from dutch_blitz_host.hostname import dns_fqdn, https_origin
@@ -136,6 +143,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_init(destroy)
 
+    dns = subparsers.add_parser(
+        "dns",
+        help="Switch the Cloudflare blitz record between the game-night host and the homelab tunnel",
+    )
+    dns.add_argument("target", choices=("game-night", "homelab"))
+    dns.add_argument(
+        "--dry-run", action="store_true", help="read Cloudflare and print the change only"
+    )
     down = subparsers.add_parser("down", help="Same as destroy")
     down.add_argument("--dry-run", action="store_true")
     down.add_argument(
@@ -628,6 +643,8 @@ def cmd_configure(*, dry_run: bool) -> int:
         print(script, end="")
         print("Dry run only; the host was not changed.")
         return 0
+    if not point_dns_at_game_night(tfvars, ip, dry_run=False):
+        return 1
     if not _dns_ready(tfvars, hostname=hostname, public_ip=ip, dry_run=False):
         return 1
     code = cmd_terraform(
@@ -697,6 +714,83 @@ def _dns_ready(tfvars: dict[str, str], *, hostname: str, public_ip: str, dry_run
     return False
 
 
+def _cloudflare_dns_target(tfvars: dict[str, str]) -> tuple[str, str] | None:
+    """(zone, fqdn) when the game-night name is managed in Cloudflare, else None."""
+    zone = tfvars.get("dns_zone_name", "").strip().rstrip(".")
+    if not zone:
+        return None
+    fqdn = dns_fqdn(zone, tfvars.get("dns_record_name"))
+    if not fqdn:
+        return None
+    return zone, fqdn
+
+
+def point_dns_at_game_night(tfvars: dict[str, str], public_ip: str, *, dry_run: bool) -> bool:
+    """Make the Cloudflare ``blitz`` record a DNS-only A record for the instance.
+
+    Runs before the DNS wait, so the boot script sees the instance IP.
+    """
+    target = _cloudflare_dns_target(tfvars)
+    if target is None:
+        return True
+    zone, fqdn = target
+    desired = game_night_record(fqdn, public_ip)
+    if dry_run:
+        print(f"Dry run: would set Cloudflare {desired.describe()}.")
+        return True
+    try:
+        action = CloudflareDns(load_token()).set_record(zone, desired)
+    except CloudflareError as exc:
+        print(f"Cloudflare DNS was not updated: {exc}", file=sys.stderr)
+        print(
+            "The instance is up, but the name does not point at it. Fix the token "
+            "and run: PYTHONPATH=src python3 -m dutch_blitz_host dns game-night",
+            file=sys.stderr,
+        )
+        return False
+    print(f"Cloudflare DNS {action}: {desired.describe()}.")
+    return True
+
+
+def restore_dns_to_homelab(tfvars: dict[str, str], *, dry_run: bool) -> bool:
+    """Make the Cloudflare ``blitz`` record the proxied CNAME to the homelab tunnel."""
+    target = _cloudflare_dns_target(tfvars)
+    if target is None:
+        return True
+    zone, fqdn = target
+    desired = homelab_record(fqdn)
+    if dry_run:
+        print(f"Dry run: would restore Cloudflare {desired.describe()}.")
+        return True
+    try:
+        action = CloudflareDns(load_token()).set_record(zone, desired)
+    except CloudflareError as exc:
+        print(f"Cloudflare DNS was not restored to the homelab: {exc}", file=sys.stderr)
+        print(
+            "Run: PYTHONPATH=src python3 -m dutch_blitz_host dns homelab",
+            file=sys.stderr,
+        )
+        return False
+    print(f"Cloudflare DNS {action}: {desired.describe()}.")
+    return True
+
+
+def cmd_dns(target: str, *, dry_run: bool) -> int:
+    """Manual DNS switch: ``dns game-night`` needs a running instance; ``dns homelab`` restores."""
+    tfvars = load_tfvars()
+    if _cloudflare_dns_target(tfvars) is None:
+        print("dns_zone_name is not set, so there is no Cloudflare name to manage.")
+        return 0
+    if target == "homelab":
+        return 0 if restore_dns_to_homelab(tfvars, dry_run=dry_run) else 1
+    outputs = terraform_outputs(NIGHT_DIR)
+    ip = output_value(outputs, "public_ip")
+    if not ip:
+        print("No game-night instance public IP in Terraform state.", file=sys.stderr)
+        return 1
+    return 0 if point_dns_at_game_night(tfvars, ip, dry_run=dry_run) else 1
+
+
 def cmd_up(*, do_init: bool) -> int:
     tfvars = load_tfvars()
     if not aws_enabled(tfvars):
@@ -730,6 +824,8 @@ def cmd_up(*, do_init: bool) -> int:
     ip, hostname, _bucket, instance_id = require_aws_outputs(outputs)
     region = _night_region(tfvars)
     if not wait_for_ssm(instance_id, region):
+        return 1
+    if not point_dns_at_game_night(tfvars, ip, dry_run=False):
         return 1
     if not _dns_ready(tfvars, hostname=hostname, public_ip=ip, dry_run=False):
         return 1
@@ -953,8 +1049,9 @@ def cmd_destroy(*, dry_run: bool, skip_backup: bool, do_init: bool) -> int:
         print("Destroy plan:", ", ".join(steps))
         print(
             "If the instance already terminated itself, down skips the backup "
-            "and still removes the blitz DNS record and Terraform state."
+            "and still restores the blitz DNS record to the homelab tunnel."
         )
+        restore_dns_to_homelab(load_tfvars(), dry_run=True)
         print(
             "If state has a tainted or un-id'd instance, down looks it up by the "
             "Project=dutch-blitz tag and still uploads the final snapshot over SSM."
@@ -1004,7 +1101,18 @@ def cmd_destroy(*, dry_run: bool, skip_backup: bool, do_init: bool) -> int:
                 return code
     steps = destroy_plan(skip_backup=skip_backup, instance_gone=gone)
     print("Destroy plan:", ", ".join(steps))
-    return cmd_terraform(NIGHT_DIR, action="destroy", do_init=do_init, var_file=_tfvars_file())
+    code = cmd_terraform(NIGHT_DIR, action="destroy", do_init=do_init, var_file=_tfvars_file())
+    if code != 0:
+        print(
+            "Terraform destroy failed. The blitz DNS record was left as it is, "
+            "so it still points at the game-night host if one was set.",
+            file=sys.stderr,
+        )
+        return code
+    # The instance is gone. Put blitz back on the homelab tunnel.
+    if not restore_dns_to_homelab(tfvars, dry_run=False):
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1032,6 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_configure(dry_run=args.dry_run)
     if args.command == "backup":
         return cmd_backup(dry_run=args.dry_run)
+    if args.command == "dns":
+        return cmd_dns(args.target, dry_run=args.dry_run)
     if args.command in {"destroy", "down"}:
         return cmd_destroy(
             dry_run=args.dry_run,

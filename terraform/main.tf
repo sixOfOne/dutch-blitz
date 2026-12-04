@@ -49,10 +49,9 @@ locals {
   dns_zone      = trimsuffix(lower(trimspace(var.dns_zone_name)), ".")
   dns_label     = trimsuffix(lower(trimspace(var.dns_record_name)), ".")
   dns_fqdn      = local.dns_zone != "" ? "${local.dns_label}.${local.dns_zone}" : ""
-  # Route 53 wins when a zone is set. Otherwise keep today's domain or sslip.io.
+  # The dns_zone_name hostname wins when set. Otherwise keep domain or sslip.io.
   public_hostname     = local.dns_fqdn != "" ? local.dns_fqdn : local.manual_domain
   reserved_dns_labels = ["clerk", "accounts", "clkmail"]
-  manage_dns          = var.enable_aws && local.dns_zone != ""
   # Boot script. Clerk keys are sensitive, so this value is sensitive and
   # Terraform will not print it in a plan. It is still stored in state,
   # because user_data is part of the instance.
@@ -296,15 +295,11 @@ resource "aws_instance" "game" {
   }
 }
 
-# The zone already exists (Clerk CNAMEs and NS/SOA were added by hand).
-# This data source only reads it. The one A record below is the only Route 53
-# change, and it is destroyed with the instance. Do not import the zone or
-# the clerk, accounts, clkmail, clk._domainkey, or clk2._domainkey records.
-data "aws_route53_zone" "game" {
-  count        = local.manage_dns ? 1 : 0
-  name         = "${local.dns_zone}."
-  private_zone = false
-}
+# DNS for the game-night name is no longer managed here. Cloudflare is
+# authoritative for sixofonedev.com, so `dutch_blitz_host up` points the
+# blitz record at the instance through the Cloudflare API, and `down`
+# restores the proxied CNAME to the homelab tunnel. The Route 53 hosted
+# zone is left alone.
 
 # These three used to be resources in this root, so a night that is up
 # right now still has them in this state. removed tells the next apply
@@ -342,11 +337,3 @@ removed {
   }
 }
 
-resource "aws_route53_record" "game" {
-  count   = local.manage_dns ? 1 : 0
-  zone_id = data.aws_route53_zone.game[0].zone_id
-  name    = local.dns_fqdn
-  type    = "A"
-  ttl     = 60
-  records = [aws_instance.game[0].public_ip]
-}

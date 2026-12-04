@@ -1,6 +1,6 @@
 # Cloudflare Tunnel for Dutch Blitz (prep notes)
 
-Status: **prepared, not live.** The Cloudflare zone `sixofonedev.com` exists (Free, status *pending*). The tunnel `homelab-k3s` exists (remotely managed, no connectors yet). Route 53 still serves the domain. Nothing here changes nameservers.
+Status: **live.** Cloudflare is authoritative for `sixofonedev.com`, the tunnel `homelab-k3s` is healthy, and `blitz.sixofonedev.com` is a proxied `CNAME` to the tunnel. Game-night `up`/`down` switch that record through the Cloudflare API (see the README section "Cloudflare DNS for game night").
 
 ## Cloudflare DNS (mirrored from Route 53)
 
@@ -14,7 +14,7 @@ Route 53 hosted zone `sixofonedev.com` holds only NS, SOA, and five Clerk CNAMEs
 | `clk._domainkey` | CNAME | DNS only (grey) |
 | `clk2._domainkey` | CNAME | DNS only (grey) |
 
-Planned, not created: `blitz` CNAME `<tunnel-id>.cfargotunnel.com`, **proxied** (orange).
+Created: `blitz` CNAME to the tunnel, **proxied** (orange).
 
 ## Tunnel
 

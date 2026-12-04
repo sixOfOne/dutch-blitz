@@ -79,7 +79,7 @@ variable "domain" {
 }
 
 variable "dns_zone_name" {
-  description = "Existing public Route 53 zone to publish the game-night A record in, such as sixofonedev.com. Leave empty to keep the sslip.io hostname and create no DNS records."
+  description = "Public zone whose blitz record the controller points at the game-night host through the Cloudflare API, such as sixofonedev.com. Leave empty to keep the sslip.io hostname and change no DNS records."
   type        = string
   default     = ""
 }

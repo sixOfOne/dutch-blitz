@@ -162,6 +162,7 @@ jobs:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           TERRAFORM_TFVARS: ${{ secrets.TERRAFORM_TFVARS }}
           BACKEND_HCL: ${{ secrets.BACKEND_HCL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TF_VAR_app_image: ${{ steps.image.outputs.app_image }}
           APP_ACTION: ${{ inputs.action }}
           SKIP_BACKUP: ${{ inputs.skip_backup }}
