@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -91,7 +92,7 @@ def test_refuses_when_name_has_two_records() -> None:
         CloudflareDns("t", transport=api).set_record("example.com", homelab_record(FQDN))
 
 
-def test_token_from_file_and_missing_token(tmp_path, monkeypatch) -> None:
+def test_token_from_file_and_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
     token_file = tmp_path / "cf-token"
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN_FILE", str(token_file))
