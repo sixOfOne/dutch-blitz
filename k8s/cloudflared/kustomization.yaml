@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - pdb.yaml
+  - podmonitor.yaml
 labels:
   - pairs:
       app.kubernetes.io/part-of: dutch-blitz
