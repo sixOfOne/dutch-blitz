@@ -1,0 +1,8 @@
+# Bucket name is account-specific. The committed value is a placeholder;
+# set the real name in a gitignored local overlay.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dutch-blitz-backup-config
+data:
+  BACKUP_BUCKET: dutch-blitz-scores-replace-me
