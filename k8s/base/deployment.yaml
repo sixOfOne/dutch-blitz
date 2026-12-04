@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dutch-blitz
+spec:
+  # SQLite has one writer. Never raise this above 1.
+  replicas: 1
+  # Stop the old pod before starting the new one, so two pods never open
+  # the same database file.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dutch-blitz
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dutch-blitz
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # Makes the mounted volume group-writable by gid 10001, replacing
+        # the chown that cloud-init does on EC2.
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dutch-blitz
+          # Pinned by the homelab overlay to a sha- tag or digest.
+          image: ghcr.io/sixofone/dutch-blitz:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: dutch-blitz-config
+            - secretRef:
+                name: dutch-blitz-clerk
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/dutch-blitz
+            - name: tmp
+              mountPath: /tmp
+          # TCP, not HTTP: an HTTP request runs the app middleware, which
+          # writes last-activity. Same reason as the Dockerfile HEALTHCHECK.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: dutch-blitz-data
+        - name: tmp
+          emptyDir: {}

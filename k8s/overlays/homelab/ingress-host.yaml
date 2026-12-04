@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dutch-blitz
+spec:
+  rules:
+    - host: blitz.lab.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dutch-blitz
+                port:
+                  number: 8000
