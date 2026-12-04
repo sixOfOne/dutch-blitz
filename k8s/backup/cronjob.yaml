@@ -1,0 +1,133 @@
+# Score backups from the homelab to the existing game-night S3 backup bucket,
+# under a separate prefix (dutch-blitz/homelab/) so a restore can tell
+# homelab snapshots from game-night snapshots (prefix dutch-blitz/).
+#
+# Step 1 (init): the Dutch Blitz image takes a consistent snapshot with
+#   Python's sqlite3 backup API, the same call the EC2 host uses. The
+#   database volume is mounted read-only.
+# Step 2: the AWS CLI image uploads the snapshot.
+#
+# AWS credentials: Secret dutch-blitz-backup-aws, created out of band from an
+# access key Jeremy creates for the IAM user in terraform/homelab-backup-user.
+#
+# The PVC is local-path (one node, ReadWriteOnce). Pod affinity puts this
+# Job on the same node as the running app pod so the volume can be mounted.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dutch-blitz-backup
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: dutch-blitz
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: snapshot
+              # Same image pin as the app. Overlay/local sets the tag.
+              image: ghcr.io/sixofone/dutch-blitz:sha-c2c5056
+              command: ["python", "-c"]
+              args:
+                - |
+                  import os, sqlite3
+                  from datetime import UTC, datetime
+                  src = os.environ["DUTCH_BLITZ_DB_PATH"]
+                  if not os.path.isfile(src):
+                      raise SystemExit("no score database yet; nothing to back up")
+                  name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ.sqlite")
+                  out = "/snapshot/" + name
+                  s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+                  d = sqlite3.connect(out + ".partial")
+                  with d:
+                      s.backup(d)
+                  d.close(); s.close()
+                  os.replace(out + ".partial", out)
+                  with open("/snapshot/NAME", "w") as f:
+                      f.write(name + "\n")
+                  print("snapshot", name)
+              env:
+                - name: DUTCH_BLITZ_DB_PATH
+                  value: /data/dutch_blitz.sqlite
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+                - name: snapshot
+                  mountPath: /snapshot
+                - name: tmp
+                  mountPath: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          containers:
+            - name: upload
+              # public.ecr.aws/aws-cli/aws-cli 2.31.0, multi-arch index digest.
+              image: public.ecr.aws/aws-cli/aws-cli:2.31.0@sha256:cd2b1ed9b2181b2b8341f6584ec019b117cc13d3ec142a244d8908e1bb8ea487
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  name="$(cat /snapshot/NAME)"
+                  aws s3 cp "/snapshot/${name}" "s3://${BACKUP_BUCKET}/${BACKUP_PREFIX}/${name}" --only-show-errors
+                  echo "uploaded ${BACKUP_PREFIX}/${name}"
+              env:
+                - name: BACKUP_BUCKET
+                  valueFrom:
+                    configMapKeyRef:
+                      name: dutch-blitz-backup-config
+                      key: BACKUP_BUCKET
+                - name: BACKUP_PREFIX
+                  value: dutch-blitz/homelab
+                - name: AWS_DEFAULT_REGION
+                  value: us-east-2
+                - name: HOME
+                  value: /tmp
+              envFrom:
+                - secretRef:
+                    name: dutch-blitz-backup-aws
+              volumeMounts:
+                - name: snapshot
+                  mountPath: /snapshot
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              securityContext:
+                runAsUser: 10001
+                runAsGroup: 10001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: dutch-blitz-data
+                readOnly: true
+            - name: snapshot
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

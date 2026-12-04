@@ -177,7 +177,7 @@ dns_zone_name   = "sixofonedev.com"
 dns_record_name = "blitz"
 ```
 
-`up` creates an A record for that name, TTL 60 seconds, pointing at the new public IP. It waits until the authoritative nameservers and the public resolvers (1.1.1.1 and 8.8.8.8) answer with that IP. The boot script does its own shorter check against DNS over HTTPS and does not start Caddy until that name is the instance's public IP. That laptop wait is the Mac's path, and it is the default. On a network that intercepts port 53, set `DUTCH_BLITZ_DNS_MODE=doh`. The wait then uses DNS over HTTPS (`https://dns.google/resolve`, then Cloudflare) and, when the AWS CLI can read the zone, checks the A record with Route 53 `ListResourceRecordSets`. The same HTTPS path runs on its own when a classic lookup returns an address in `198.18.0.0/15` or an empty answer. A real but stale address stays on port 53. `down` deletes the A record with the instance. The hosted zone stays. Terraform looks the zone up by name and does not create it, destroy it, or change its NS, SOA, or the Clerk records (`clerk`, `accounts`, `clkmail`, `clk._domainkey`, `clk2._domainkey`).
+`up` sets the `blitz` record in **Cloudflare**, which is authoritative for `sixofonedev.com`, to a DNS-only `A` record, TTL 60 seconds, pointing at the new public IP. Terraform no longer writes a Route 53 record. It waits until the authoritative nameservers and the public resolvers (1.1.1.1 and 8.8.8.8) answer with that IP. The boot script does its own shorter check against DNS over HTTPS and does not start Caddy until that name is the instance's public IP. That laptop wait is the Mac's path, and it is the default. On a network that intercepts port 53, set `DUTCH_BLITZ_DNS_MODE=doh`. The wait then uses DNS over HTTPS (`https://dns.google/resolve`, then Cloudflare) and, when the AWS CLI can read the zone, checks the A record with Route 53 `ListResourceRecordSets`. The same HTTPS path runs on its own when a classic lookup returns an address in `198.18.0.0/15` or an empty answer. A real but stale address stays on port 53. After `down` destroys the instance, it restores the `blitz` record to the proxied `CNAME` for the homelab Cloudflare Tunnel. The Route 53 hosted zone stays and is not changed. Terraform looks the zone up by name and does not create it, destroy it, or change its NS, SOA, or the Clerk records (`clerk`, `accounts`, `clkmail`, `clk._domainkey`, `clk2._domainkey`).
 
 Add `https://blitz.sixofonedev.com` once as an allowed origin in the [Clerk dashboard](https://dashboard.clerk.com) (and under Domains if the production instance asks). Later nights reuse that origin. The controller `.env` holds the production `pk_live_` / `sk_live_` keys. The app reads the Frontend API host from the publishable key, which is `clerk.sixofonedev.com`.
 
@@ -349,11 +349,38 @@ terraform -chdir=terraform/gha-deployer apply -var-file=terraform.tfvars
    - `CLERK_SECRET_KEY`
    - `TERRAFORM_TFVARS`: the body of the gitignored `terraform/terraform.tfvars`
    - `BACKEND_HCL`: the body of the gitignored `terraform/backend.hcl`
+   - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with **Zone → DNS → Edit** on `sixofonedev.com` only. The controller uses it to switch the `blitz` record.
 9. **Actions → Game night → Run workflow**. Branch `main`, action `status`. Approve the review when GitHub asks. Then `up`, `backup`, or `down` the same way. One run at a time: a second click waits, and it does not cancel the run that is already going. The job limit is 50 minutes, inside the one-hour role session. `down` initializes the S3 backend before it reads outputs, so the state `up` wrote is visible on a new runner. Leave `skip_backup` off. Turn it on only with `down`, and only when the server never finished booting: cloud-init never installed `dutch_blitz_host`, so there is no score book to upload. The workflow then runs `down --skip-backup`. A night that did boot keeps the final snapshot.
 
 `status` prints the public outputs and the SSM ping. It does not print `cloud_init`. A change to `docs/grok-bot-dutch-blitz-policy.json` is applied with `terraform/iam-bot` only. The deployer role uses those same policies, so it sees the new document without another apply here. Re-apply `terraform/gha-deployer` when the trust policy or the OIDC provider setting changes. `ssm:SendCommand` on this role runs root commands on instances tagged `Project=dutch-blitz`, the same as the bot. There is no `ssm:StartSession`.
 
 `terraform.tfvars`, `app.auto.tfvars`, `backend.hcl`, Terraform state, `.env`, and `*.pem` files are gitignored. The example tfvars and `backend.hcl.example` have placeholders only. Clerk keys are in the instance user data and in the Terraform state object. The state bucket is private. Do not put the keys in a file you might commit.
+
+
+### Cloudflare DNS for game night
+
+Cloudflare is authoritative for `sixofonedev.com`. The homelab tunnel serves `blitz.sixofonedev.com` normally, as a proxied `CNAME`. A game night borrows that name:
+
+| Step | `blitz` record in Cloudflare |
+| --- | --- |
+| Normal (homelab) | `CNAME` to the tunnel, proxied |
+| `up` | `A` to the instance public IP, **DNS only**, TTL 60 |
+| `down` | `CNAME` to the tunnel, proxied |
+
+The game-night record is DNS only so Caddy on the instance can get its own Let's Encrypt certificate and the boot script's DNS check sees the instance IP. Cloudflare's proxy would answer with Cloudflare addresses instead.
+
+The Clerk origin stays `https://blitz.sixofonedev.com` in both states, and the controller still sets `CLERK_AUTHORIZED_PARTIES` to that origin, so there is no Clerk change.
+
+Manual switch, for example after a host shut itself down:
+
+```bash
+PYTHONPATH=src python3 -m dutch_blitz_host dns homelab --dry-run
+PYTHONPATH=src python3 -m dutch_blitz_host dns homelab
+```
+
+`dns game-night` points the record at the instance in Terraform state. `--dry-run` reads Cloudflare and prints the change without writing it.
+
+Token: create a Cloudflare API token with **Zone → DNS → Edit** limited to `sixofonedev.com`. On the Mac save it to `~/.config/dutch-blitz/cloudflare-api-token` (mode `0600`), or export `CLOUDFLARE_API_TOKEN`. For the Game night button, add it as the `CLOUDFLARE_API_TOKEN` secret on the `game-night` environment. If a host shuts itself down on the idle timer, the record still points at the dead instance until `down` or `dns homelab` runs.
 
 ## Rules encoded here
 

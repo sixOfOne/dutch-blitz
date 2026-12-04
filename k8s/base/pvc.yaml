@@ -1,0 +1,13 @@
+# local-path is k3s's default StorageClass. The volume lives on one node's
+# disk, so this pod cannot move to another node while that node is down.
+# S3 backups are the safety net. See docs/k8s-migration-plan.md section 4.2.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dutch-blitz-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

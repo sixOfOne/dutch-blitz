@@ -1,0 +1,18 @@
+# Non-secret settings. Clerk keys live in the Secret dutch-blitz-clerk,
+# which is created out of band and never committed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dutch-blitz-config
+data:
+  DUTCH_BLITZ_DB_PATH: /var/lib/dutch-blitz/dutch_blitz.sqlite
+  DUTCH_BLITZ_ACTIVITY_PATH: /var/lib/dutch-blitz/last-activity
+  DUTCH_BLITZ_HOST: 0.0.0.0
+  DUTCH_BLITZ_PORT: "8000"
+  CLERK_DEV_BYPASS: "0"
+  # Traefik reaches the pod from another pod IP, not loopback. Without this,
+  # uvicorn ignores X-Forwarded-Proto and invite links come out as http://.
+  # k3s default pod network. Narrow it to Traefik's pod IPs later.
+  FORWARDED_ALLOW_IPS: 10.42.0.0/16
+  # Set to the public https origin once it is chosen, e.g. https://blitz.example.com
+  CLERK_AUTHORIZED_PARTIES: ""

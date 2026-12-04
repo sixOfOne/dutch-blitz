@@ -1,0 +1,15 @@
+# Homelab k3s overlay. Placeholders only: set the real lab hostname and
+# image pin locally before applying. Do not commit LAN addresses.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+labels:
+  - pairs:
+      app.kubernetes.io/environment: homelab
+    includeSelectors: false
+images:
+  - name: ghcr.io/sixofone/dutch-blitz
+    newTag: sha-replace-me
+patches:
+  - path: ingress-host.yaml

@@ -106,6 +106,8 @@ updates:
       - "/terraform/game-role"
       # GitHub OIDC deployer role for the Game night workflow. You apply this.
       - "/terraform/gha-deployer"
+      # IAM user for homelab k3s score backups (owner applies this).
+      - "/terraform/homelab-backup-user"
     schedule:
       interval: "weekly"
       day: "monday"

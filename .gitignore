@@ -50,3 +50,6 @@ backend.hcl
 *.key
 
 *.retry
+
+# Local k3s overlay with LAN hostname and image pin. Do not commit.
+k8s/overlays/homelab-local/

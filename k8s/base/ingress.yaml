@@ -1,0 +1,20 @@
+# Traefik is bundled with k3s. The hostname is a placeholder; the homelab
+# overlay sets the real lab name. TLS is added later (cert-manager or the
+# tunnel provider). See docs/k8s-migration-plan.md section 4.4.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dutch-blitz
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: blitz.example.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dutch-blitz
+                port:
+                  number: 8000
