@@ -572,6 +572,9 @@ def idle_inventory_vars(tfvars: dict[str, str]) -> dict[str, str]:
     return values
 
 
+_EVENT_STREAM_PATH = re.compile(r"/games/[0-9]+/events")
+
+
 def last_request_epoch_in_log(text: str) -> float | None:
     """Newest Caddy JSON access-log timestamp, skipping ACME challenges.
 
@@ -605,6 +608,11 @@ def _log_line_epoch(line: str) -> float | None:
         uri = str(request.get("uri") or request.get("path") or "")
     path = uri.split("?", 1)[0]
     if path.startswith("/.well-known/acme-challenge/"):
+        return None
+    # The live-score stream is held open by any page left on a game, and it
+    # reconnects by itself. Caddy logs it when it ends, which would look
+    # like someone using the site. Same path the app skips (app.activity).
+    if _EVENT_STREAM_PATH.fullmatch(path):
         return None
     return _normalize_epoch(payload.get("ts"))
 

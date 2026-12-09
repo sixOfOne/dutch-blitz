@@ -140,6 +140,16 @@ The owner shares a game with a link. This does not look people up by email, so i
 
 Anyone who has claimed a seat can enter a round. Only the owner can undo a round, fix the last round, create or change the invite, or remove someone. There is no separate delete-game action.
 
+## Live scores
+
+Everyone at the table sees a change within about a second, without refreshing. Each open game page holds one Server-Sent Events stream, `GET /games/<id>/events`. It needs the same sign-in and seat as the game page, and anyone else gets the same 404. A round saved, fixed or undone, a seat claimed or removed, and an invite change all tap every stream for that game. Each stream re-reads the game and sends a short version fingerprint only when it changed.
+
+The page compares that version with the one it was drawn with. If nobody is typing in the score boxes it reloads. If someone is, or is fixing the last round, a banner says "Scores were updated" with a **Refresh** button and the typed numbers stay put. The person who just saved already has the new version, so their own redirect causes no second refresh.
+
+A dropped stream is reopened with backoff, renewing the 60-second sign-in cookie first, and the first message of any new stream is the current version, so a phone that slept catches up. A heartbeat goes out every 15 seconds, and a stream ends itself after 5 minutes so the browser signs in again. The hub that fans changes out is in memory (`app/live.py`), which is right for one replica and would need a shared channel for more. Streams do not count as activity for idle shutdown. `python -m app` gives open streams 5 seconds on a stop signal. Cloudflare Tunnel, Traefik and Caddy pass `text/event-stream` through without buffering. The stream sends `Cache-Control: no-transform` so Caddy's `encode gzip` leaves it alone.
+
+Each score form and the Undo button also carry the round count the page showed. If the book has moved on, the change is refused with a 409 and a note, so two people saving at once, a stale page, or a double tap cannot add or remove an extra round. The exact same numbers saved twice are recorded once.
+
 ## The scorekeeper image
 
 GitHub Actions builds `Dockerfile` and publishes `ghcr.io/sixofone/dutch-blitz`. A pull request only builds. A push to `main`, and a manual run of the Image workflow, push a `sha-<short>` tag. `main` and `latest` are pushed only from `main`. The game-night host does not run `main` or `latest`. `app_image` has to be a `sha-` tag or a `sha256` digest. The Game night workflow uses the `sha-` tag of `origin/main` when that manifest exists. A Terraform-only commit has no image, so the workflow then reads the revision on the `main` tag, and if that tag is not there yet it uses the newest successful Image run on `main` whose `sha-` manifest exists. It refuses to continue when that manifest is missing, so `up` does not launch an instance that cannot pull.
@@ -199,7 +209,7 @@ If the instance already shut itself down, `down` does not try the backup. It sti
 
 A timer on the instance checks about every 15 minutes. It does not need your laptop or the assistant to be online.
 
-Idle means no HTTP request to the scorekeeper for `idle_shutdown_minutes` (default 90). Caddy's access log and a stamp the app writes on each request both count. The newer one wins. Let's Encrypt challenge requests do not count. Opening the site, including a refresh, resets this clock.
+Idle means no HTTP request to the scorekeeper for `idle_shutdown_minutes` (default 90). Caddy's access log and a stamp the app writes on each request both count. The newer one wins. Let's Encrypt challenge requests do not count. Opening the site, including a refresh, resets this clock. The live-score stream (see Live scores) does not: a page left open on a game is not use, in either the app's stamp or the Caddy log.
 
 Uptime is how long this boot has lasted. At `uptime_shutdown_minutes` (default 8 hours, 480 minutes) the host shuts down even if people are still scoring.
 
