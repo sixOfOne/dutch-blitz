@@ -441,7 +441,14 @@ a:focus-visible {
   border-radius: 12px;
 }
 
+/* Center the heading, note and Clerk widget on the sign-in page. */
+.sign-in-card {
+  text-align: center;
+}
+
 .clerk-mount {
+  display: flex;
+  justify-content: center;
   min-height: 420px;
 }
 
