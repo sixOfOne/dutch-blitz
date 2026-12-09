@@ -13,10 +13,20 @@ SSH. There is no URL for it.
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
 ACTIVITY_NAME = "last-activity"
+
+# GET /games/<id>/events is the live-score stream. Having a page open is not
+# use, and the browser reconnects on its own, so it never counts as activity.
+# The host's Caddy-log reader skips the same path (dutch_blitz_host.idle).
+EVENT_STREAM_PATH = re.compile(r"/games/[0-9]+/events")
+
+
+def is_event_stream_path(path: str) -> bool:
+    return EVENT_STREAM_PATH.fullmatch(path) is not None
 
 
 def activity_path(db_path: str | None, override: str | None = None) -> Path | None:

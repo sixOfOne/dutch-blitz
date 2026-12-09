@@ -2,6 +2,11 @@
 {% import "macros.html" as ui %}
 {% block title %}{{ game.headline }} · Dutch Blitz{% endblock %}
 {% block content %}
+{# Live updates: static/live.js reads these. The version says which state of
+   the game this page shows. The status region is where the banner appears. #}
+<div data-live data-game-id="{{ game.id }}" data-version="{{ live_version }}"{% if editing %} data-editing{% endif %}>
+  <div class="live-status" role="status" aria-live="polite" data-live-status></div>
+</div>
 <article class="card">
   <p class="eyebrow">Game {{ game.id }} · {{ game.created_label }}</p>
   <h1>{{ game.headline }}</h1>
@@ -157,4 +162,7 @@
 {% elif your_name %}
 <p class="help share-note">Anyone in the game can enter a round. Only the person who started it can undo a round, fix the last round, or change the invite.</p>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/live.js"></script>
 {% endblock %}

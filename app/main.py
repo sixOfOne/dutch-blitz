@@ -6,12 +6,19 @@ from pathlib import Path
 from typing import cast
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
-from app.activity import note_activity
+from app.activity import is_event_stream_path, note_activity
 from app.auth import (
     SESSION_COOKIE,
     AuthError,
@@ -24,6 +31,7 @@ from app.config import clerk_browser_config
 from app.config import db_path as configured_db_path
 from app.decks import COLORS, ICONS, deck_face
 from app.errors import ForbiddenError, NotFoundError, ScoringError, StaleRoundError
+from app.live import STREAM_HEADERS, GameHub, game_version, watch_game
 from app.scoring import (
     DEFAULT_TARGET,
     MAX_BLITZ_LEFT,
@@ -68,7 +76,10 @@ def create_app(db_path: str | None = None, verifier: SessionVerifier | None = No
         app.state.verifier = (
             selected_verifier if selected_verifier is not None else verifier_from_env()
         )
-        yield
+        try:
+            yield
+        finally:
+            app.state.hub.close()
 
     app = FastAPI(
         title="Dutch Blitz",
@@ -77,6 +88,7 @@ def create_app(db_path: str | None = None, verifier: SessionVerifier | None = No
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.hub = GameHub()
     app.mount("/static", StaticFiles(directory=str(PACKAGE_DIR / "static")), name="static")
     _register_routes(app)
 
@@ -88,8 +100,12 @@ def create_app(db_path: str | None = None, verifier: SessionVerifier | None = No
         # Any request, including a signed-out visit or a static file, means
         # someone has the site open. The idle timer reads the stamp. This
         # does not snooze the uptime limit and it is not a shutdown switch.
-        store = getattr(request.app.state, "store", None)
-        note_activity(getattr(store, "db_path", None) if store is not None else None)
+        # The live-score stream is the one exception. A page that is only
+        # open, not used, must not hold off idle shutdown, and each reconnect
+        # is a new request.
+        if not is_event_stream_path(request.url.path):
+            store = getattr(request.app.state, "store", None)
+            note_activity(getattr(store, "db_path", None) if store is not None else None)
         if request.url.path.startswith("/static"):
             return await call_next(request)
         verifier_impl = getattr(request.app.state, "verifier", None)
@@ -151,6 +167,30 @@ def _register_routes(app: FastAPI) -> None:
         draft = _draft_from_last(game) if editing else {}
         return _game_page(request, game, draft=draft, editing=editing)
 
+    @app.get("/games/{game_id}/events")
+    async def game_events(request: Request, game_id: int) -> Response:
+        """Server-Sent Events: a note each time this game changes.
+
+        The same rule as the page decides who may listen: you started the game
+        or you hold a seat. Anyone else gets the same 404 as the page.
+        """
+        user = _user(request)
+        store = _store(request)
+        hub = _hub(request)
+        if await run_in_threadpool(store.get_game, game_id, user) is None:
+            return _missing(request)
+        if not hub.has_room(game_id):
+            return PlainTextResponse(
+                "Too many live score streams are open. Try again soon.",
+                status_code=503,
+                headers={"Retry-After": "30"},
+            )
+        return StreamingResponse(
+            watch_game(hub, store, game_id, user),
+            media_type="text/event-stream",
+            headers=STREAM_HEADERS,
+        )
+
     @app.post("/games/{game_id}/invite")
     async def update_invite(request: Request, game_id: int) -> Response:
         form = await request.form()
@@ -160,6 +200,7 @@ def _register_routes(app: FastAPI) -> None:
         user = _user(request)
         try:
             _store(request).set_invite(game_id, owner_id=user, mode=mode)
+            _hub(request).publish(game_id)
         except NotFoundError:
             return _missing(request)
         except ForbiddenError as exc:
@@ -171,6 +212,7 @@ def _register_routes(app: FastAPI) -> None:
         user = _user(request)
         try:
             _store(request).claim_own_seat(game_id, player_id, owner_id=user)
+            _hub(request).publish(game_id)
         except NotFoundError:
             return _missing(request)
         except ForbiddenError as exc:
@@ -184,6 +226,7 @@ def _register_routes(app: FastAPI) -> None:
         user = _user(request)
         try:
             _store(request).revoke_seat(game_id, player_id, owner_id=user)
+            _hub(request).publish(game_id)
         except NotFoundError:
             return _missing(request)
         except ForbiddenError as exc:
@@ -207,6 +250,7 @@ def _register_routes(app: FastAPI) -> None:
             return _invite_page(request, token, error="Pick an open seat.", status_code=400)
         try:
             game_id = store.join_game(token, int(seat_text), user_id=user)
+            _hub(request).publish(game_id)
         except NotFoundError:
             return _invite_missing(request)
         except ScoringError as exc:
@@ -228,6 +272,7 @@ def _register_routes(app: FastAPI) -> None:
         form = await request.form()
         try:
             store.undo_last_round(game_id, owner_id=user, expected_rounds=_expected_rounds(form))
+            _hub(request).publish(game_id)
         except NotFoundError:
             return _missing(request)
         except ForbiddenError as exc:
@@ -243,6 +288,10 @@ def _register_routes(app: FastAPI) -> None:
 
 def _store(request: Request) -> GameStore:
     return cast(GameStore, request.app.state.store)
+
+
+def _hub(request: Request) -> GameHub:
+    return cast(GameHub, request.app.state.hub)
 
 
 def _user(request: Request) -> str:
@@ -359,6 +408,7 @@ def _game_page(
             "error": error,
             "draft": draft or {},
             "editing": editing,
+            "live_version": game_version(game),
             "is_owner": is_owner,
             "your_name": None if you is None else you.name,
             "your_deck": None if you is None else deck_face(you.deck_color, you.deck_icon),
@@ -503,6 +553,7 @@ async def _save_counts(request: Request, game_id: int, *, replace: bool) -> Resp
             store.replace_last_round(game_id, counts, owner_id=user, expected_rounds=expected)
         else:
             store.record_round(game_id, counts, owner_id=user, expected_rounds=expected)
+        _hub(request).publish(game_id)
     except NotFoundError:
         return _missing(request)
     except ForbiddenError as exc:

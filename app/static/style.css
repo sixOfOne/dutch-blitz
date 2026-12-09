@@ -719,3 +719,77 @@ button:disabled {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Live score updates (static/live.js). The banner sits at the bottom of the
+   screen so it stays in reach on a phone without moving the score boxes. */
+.live-status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+
+.live-banner {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  max-width: 808px;
+  margin: 0 auto;
+  padding: 12px 14px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(36, 28, 22, 0.35);
+}
+
+.live-text {
+  flex: 1 1 220px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.live-refresh {
+  min-height: 44px;
+  padding: 0 20px;
+  background: var(--orange);
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.live-refresh:hover {
+  background: #c94e22;
+}
+
+.live-refresh:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+body.has-live-banner {
+  padding-bottom: 120px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-banner {
+    animation: live-rise 0.2s ease-out;
+  }
+
+  @keyframes live-rise {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

@@ -23,6 +23,18 @@
     });
   }
 
+  // Lets other scripts renew the sign-in cookie, which lasts 60 seconds. The
+  // live-score page calls this before it opens a new stream or navigates.
+  window.__dutchBlitzRefreshSession = function () {
+    try {
+      return refresh(window.Clerk).catch(function () {
+        return null;
+      });
+    } catch (error) {
+      return Promise.resolve(null);
+    }
+  };
+
   document.addEventListener("submit", function (event) {
     var form = event.target;
     var clerk = window.Clerk;
