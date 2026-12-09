@@ -30,6 +30,7 @@
   <h2>{% if editing %}Fix round {{ game.round_count }}{% else %}Round {{ game.next_round }}{% endif %}</h2>
   <p class="help">Dutch cards score +1. Each card still in the Blitz pile scores −2.{% if editing %} Saving recalculates the totals and whether the game is over.{% endif %}</p>
   <form method="post" action="{% if editing %}/games/{{ game.id }}/rounds/last{% else %}/games/{{ game.id }}/rounds{% endif %}" autocomplete="off">
+    <input type="hidden" name="round_count" value="{{ game.round_count }}">
     {% for player in game.players %}
     {% set entered = draft.get(player.id|string, {}) %}
     {% set face = deck_face(player.deck_color, player.deck_icon) %}
@@ -98,6 +99,7 @@
   <p class="row-actions"><a class="text-link" href="/games/{{ game.id }}?edit=1">Fix last round</a></p>
   {% endif %}
   <form method="post" action="/games/{{ game.id }}/undo">
+    <input type="hidden" name="round_count" value="{{ game.round_count }}">
     <button class="danger" type="submit">{% if game.finished %}Undo last round and resume{% else %}Undo last round{% endif %}</button>
   </form>
   {% endif %}

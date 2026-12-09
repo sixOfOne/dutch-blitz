@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from app.decks import assign_decks
-from app.errors import ForbiddenError, NotFoundError, ScoringError
+from app.errors import ForbiddenError, NotFoundError, ScoringError, StaleRoundError
 from app.scoring import (
     DEFAULT_TARGET,
     outcome,
@@ -317,11 +317,27 @@ class GameStore:
         counts: Mapping[int, tuple[int, int]],
         *,
         owner_id: str,
+        expected_rounds: int | None = None,
     ) -> Game:
-        """Append a round. The owner or anyone who claimed a seat may do this."""
+        """Append a round. The owner or anyone who claimed a seat may do this.
+
+        ``expected_rounds`` is how many rounds the form on screen was drawn
+        with. When the book has moved on, the round is not added (see
+        ``_check_round_count``). Leave it out to skip that check.
+        """
         user = require_owner_id(owner_id)
         with self._transaction() as conn:
             game_row, players, _role = self._access(conn, game_id, user)
+            if expected_rounds is not None and self._round_count(conn, game_id) != expected_rounds:
+                scored = self._score_counts(players, counts)
+                if self._is_repeat_of_last_round(conn, game_id, expected_rounds, scored):
+                    # The same numbers were saved a moment ago: a double tap, or two
+                    # people entering the same hand. Nothing to add.
+                    repeat = self._load(conn, game_id)
+                    if repeat is None:
+                        raise NotFoundError("That game isn't in the score book.")
+                    return repeat
+                self._check_round_count(conn, game_id, expected_rounds)
             if game_row["status"] != "active":
                 raise ScoringError("This game is already finished.")
             scored = self._score_counts(players, counts)
@@ -364,15 +380,18 @@ class GameStore:
         counts: Mapping[int, tuple[int, int]],
         *,
         owner_id: str,
+        expected_rounds: int | None = None,
     ) -> Game:
         """Replace the card counts on the last round and recalculate the result.
 
         Editing can finish a game or reopen one, because the target is checked
-        again from the corrected totals.
+        again from the corrected totals. ``expected_rounds`` is the round count
+        the fix form was drawn with, so a fix never lands on a newer round.
         """
         user = require_owner_id(owner_id)
         with self._transaction() as conn:
             game_row, players = self._require_owner_game(conn, game_id, user)
+            self._check_round_count(conn, game_id, expected_rounds, fixing=True)
             last = self._last_round_row(conn, game_id, missing="There is no round to fix.")
             scored = self._score_counts(players, counts)
             for player_id, dutch, blitz, score in scored:
@@ -392,10 +411,15 @@ class GameStore:
             raise NotFoundError("That game isn't in the score book.")
         return game
 
-    def undo_last_round(self, game_id: int, *, owner_id: str) -> Game:
+    def undo_last_round(
+        self, game_id: int, *, owner_id: str, expected_rounds: int | None = None
+    ) -> Game:
+        """Remove the last round. ``expected_rounds`` stops a double tap from
+        removing two rounds, or a stale page from removing someone else's."""
         user = require_owner_id(owner_id)
         with self._transaction() as conn:
             game_row, _players = self._require_owner_game(conn, game_id, user)
+            self._check_round_count(conn, game_id, expected_rounds, undoing=True)
             last = self._last_round_row(conn, game_id, missing="There is no round to undo.")
             conn.execute("DELETE FROM round_entries WHERE round_id = ?", (last["id"],))
             conn.execute("DELETE FROM rounds WHERE id = ?", (last["id"],))
@@ -404,6 +428,71 @@ class GameStore:
         if game is None:
             raise NotFoundError("That game isn't in the score book.")
         return game
+
+    def _round_count(self, conn: sqlite3.Connection, game_id: int) -> int:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM rounds WHERE game_id = ?", (game_id,)
+        ).fetchone()
+        return int(row["n"])
+
+    def _check_round_count(
+        self,
+        conn: sqlite3.Connection,
+        game_id: int,
+        expected: int | None,
+        *,
+        fixing: bool = False,
+        undoing: bool = False,
+    ) -> None:
+        """Refuse a change made from a page that no longer matches the book.
+
+        Runs inside the write transaction, so two people pressing Save at the
+        same moment are lined up: the first adds the round, the second sees a
+        different count and is turned away.
+        """
+        if expected is None:
+            return
+        actual = self._round_count(conn, game_id)
+        if actual == expected:
+            return
+        if fixing:
+            raise StaleRoundError(
+                "The rounds changed while you were fixing round "
+                f"{expected}. The score sheet is up to date now."
+            )
+        if undoing:
+            raise StaleRoundError(
+                "The rounds changed since this page was opened, so nothing was undone. "
+                "Check the score sheet and try again."
+            )
+        raise StaleRoundError(
+            "Someone saved or changed a round while you were typing, so your scores were "
+            "not added. The score sheet is up to date. Check it, then save if you still need to."
+        )
+
+    def _is_repeat_of_last_round(
+        self,
+        conn: sqlite3.Connection,
+        game_id: int,
+        expected: int | None,
+        scored: list[tuple[int, int, int, int]],
+    ) -> bool:
+        """True when this form was already saved as the newest round.
+
+        Only the exact case counts: the form was drawn one round ago and the
+        round saved since has these very numbers for every player.
+        """
+        if expected is None or self._round_count(conn, game_id) != expected + 1:
+            return False
+        last = self._last_round_row(conn, game_id, missing="")
+        saved = {
+            int(row["player_id"]): (int(row["dutch_cards"]), int(row["blitz_left"]))
+            for row in conn.execute(
+                "SELECT player_id, dutch_cards, blitz_left FROM round_entries WHERE round_id = ?",
+                (last["id"],),
+            )
+        }
+        return saved == {player_id: (dutch, blitz) for player_id, dutch, blitz, _ in scored}
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
         """Add account and sharing columns without rewriting old rows.

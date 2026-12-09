@@ -13,6 +13,14 @@ class ScoringError(AppError):
     """A score, name, or target broke the rules of the game."""
 
 
+class StaleRoundError(ScoringError):
+    """The score book changed after this page was drawn.
+
+    Someone else saved, fixed, or undid a round while this form was open, or
+    the same button was pressed twice. The action was not applied.
+    """
+
+
 class NotFoundError(AppError):
     """The requested game does not exist, or this account cannot see it."""
 

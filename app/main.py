@@ -23,7 +23,7 @@ from app.auth import (
 from app.config import clerk_browser_config
 from app.config import db_path as configured_db_path
 from app.decks import COLORS, ICONS, deck_face
-from app.errors import ForbiddenError, NotFoundError, ScoringError
+from app.errors import ForbiddenError, NotFoundError, ScoringError, StaleRoundError
 from app.scoring import (
     DEFAULT_TARGET,
     MAX_BLITZ_LEFT,
@@ -222,11 +222,12 @@ def _register_routes(app: FastAPI) -> None:
         return await _save_counts(request, game_id, replace=True)
 
     @app.post("/games/{game_id}/undo")
-    def undo_round(request: Request, game_id: int) -> Response:
+    async def undo_round(request: Request, game_id: int) -> Response:
         store = _store(request)
         user = _user(request)
+        form = await request.form()
         try:
-            store.undo_last_round(game_id, owner_id=user)
+            store.undo_last_round(game_id, owner_id=user, expected_rounds=_expected_rounds(form))
         except NotFoundError:
             return _missing(request)
         except ForbiddenError as exc:
@@ -235,7 +236,8 @@ def _register_routes(app: FastAPI) -> None:
             game = store.get_game(game_id, user)
             if game is None:
                 return _missing(request)
-            return _game_page(request, game, error=exc.message, status_code=400)
+            status = 409 if isinstance(exc, StaleRoundError) else 400
+            return _game_page(request, game, error=exc.message, status_code=status)
         return RedirectResponse(url=f"/games/{game_id}", status_code=303)
 
 
@@ -441,6 +443,14 @@ def _draft_from_last(game: Game) -> dict[str, dict[str, str]]:
     }
 
 
+def _expected_rounds(form: FormData) -> int | None:
+    """How many rounds the page the form came from showed. None when absent."""
+    raw = form.get("round_count")
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 6:
+        return int(raw)
+    return None
+
+
 def _raw_draft(game: Game, form: FormData) -> dict[str, dict[str, str]]:
     draft = {}
     for player in game.players:
@@ -488,10 +498,11 @@ async def _save_counts(request: Request, game_id: int, *, replace: bool) -> Resp
     draft = _raw_draft(game, form)
     try:
         counts = _parsed_counts(game, form)
+        expected = _expected_rounds(form)
         if replace:
-            store.replace_last_round(game_id, counts, owner_id=user)
+            store.replace_last_round(game_id, counts, owner_id=user, expected_rounds=expected)
         else:
-            store.record_round(game_id, counts, owner_id=user)
+            store.record_round(game_id, counts, owner_id=user, expected_rounds=expected)
     except NotFoundError:
         return _missing(request)
     except ForbiddenError as exc:
@@ -500,13 +511,17 @@ async def _save_counts(request: Request, game_id: int, *, replace: bool) -> Resp
         fresh = store.get_game(game_id, user)
         if fresh is None:
             return _missing(request)
+        stale = isinstance(exc, StaleRoundError)
+        # A stale fix must not leave its numbers in the new-round form, where
+        # one tap would save them as a brand-new round.
+        keep_draft = not (stale and replace)
         return _game_page(
             request,
             fresh,
             error=exc.message,
-            draft=draft,
-            editing=replace and _is_owner(fresh, user),
-            status_code=400,
+            draft=draft if keep_draft else {},
+            editing=replace and _is_owner(fresh, user) and not stale,
+            status_code=409 if stale else 400,
         )
     return RedirectResponse(url=f"/games/{game_id}", status_code=303)
 
