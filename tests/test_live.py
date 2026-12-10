@@ -303,7 +303,8 @@ def test_the_game_page_carries_the_version_the_stream_will_report(client):
     game = store.get_game(int(location.rsplit("/", 1)[1]), OWNER)
     assert f'data-version="{game_version(game)}"' in page
     assert 'role="status"' in page and "data-live-status" in page
-    assert '<script src="/static/live.js"></script>' in page
+    # The link carries a content hash (?v=...) so Cloudflare does not serve a stale copy.
+    assert re.search(r'<script src="/static/live\.js\?v=[0-9a-f]{10}"></script>', page)
     assert "data-editing" not in page
     assert client.get("/static/live.js").status_code == 200
     # The home page does not open a stream.

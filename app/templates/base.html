@@ -6,8 +6,8 @@
   <meta name="format-detection" content="telephone=no">
   <meta name="theme-color" content="#f4efe6">
   <title>{% block title %}Dutch Blitz{% endblock %}</title>
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="{{ static_url('favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
   <noscript>
     <style>
       .player-card.extra[hidden] { display: flex !important; }
@@ -41,8 +41,8 @@
     <p>Round score = Dutch cards − 2 × Blitz cards left. The game ends when someone reaches the target. The highest total wins, and a tie shares the win.</p>
   </footer>
   <script>window.__DUTCH_BLITZ_CLERK__ = {{ clerk | tojson }};</script>
-  <script src="/static/auth.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="{{ static_url('auth.js') }}"></script>
+  <script src="{{ static_url('app.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

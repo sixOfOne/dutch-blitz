@@ -44,6 +44,7 @@ from app.scoring import (
     parse_count,
     parse_target,
 )
+from app.static_urls import static_url
 from app.store import Game, GameStore
 from app.views import present, summarize
 
@@ -61,6 +62,7 @@ templates.env.globals.update(
     DECK_COLORS=COLORS,
     DECK_ICONS=ICONS,
     deck_face=deck_face,
+    static_url=static_url,
 )
 
 
