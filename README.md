@@ -150,6 +150,10 @@ A dropped stream is reopened with backoff, renewing the 60-second sign-in cookie
 
 Each score form and the Undo button also carry the round count the page showed. If the book has moved on, the change is refused with a 409 and a note, so two people saving at once, a stale page, or a double tap cannot add or remove an extra round. The exact same numbers saved twice are recorded once.
 
+## Homelab deploys
+
+The homelab cluster is deployed by Argo CD from `sixOfOne/homelab-k8s`, not from this repo. After an image publishes from main, a "Deploy dutch-blitz sha-xxxxxxx" PR appears in the private homelab repo; merge it, then sync in Argo CD. Details and the one-time bot setup: [docs/deploy.md](docs/deploy.md).
+
 ## The scorekeeper image
 
 GitHub Actions builds `Dockerfile` and publishes `ghcr.io/sixofone/dutch-blitz`. A pull request only builds. A push to `main`, and a manual run of the Image workflow, push a `sha-<short>` tag. `main` and `latest` are pushed only from `main`. The game-night host does not run `main` or `latest`. `app_image` has to be a `sha-` tag or a `sha256` digest. The Game night workflow uses the `sha-` tag of `origin/main` when that manifest exists. A Terraform-only commit has no image, so the workflow then reads the revision on the `main` tag, and if that tag is not there yet it uses the newest successful Image run on `main` whose `sha-` manifest exists. It refuses to continue when that manifest is missing, so `up` does not launch an instance that cannot pull.
