@@ -1,0 +1,144 @@
+# Open a "Deploy dutch-blitz sha-xxxxxxx" pull request in the private
+# homelab repo after a new image is published from main.
+#
+# Deploying is a two-step human decision, on purpose:
+#   1. merge the bump PR in sixOfOne/homelab-k8s-private (this workflow opens it)
+#   2. sync the `dutch-blitz` app in Argo CD (manual sync, nothing automatic)
+#
+# Auth: a GitHub App installation token, minted per run by
+# actions/create-github-app-token and limited to ONE repo
+# (homelab-k8s-private) with contents + pull-requests write. No PAT is stored.
+# Setup: docs/deploy.md ("One-time setup for the deploy bot").
+#
+# Until the App is set up (repo variable DEPLOY_BOT_CLIENT_ID and repo secret
+# DEPLOY_BOT_PRIVATE_KEY), every step after the check is skipped and the run
+# is green.
+
+name: Deploy bump
+
+on:
+  workflow_run:
+    workflows: ["Image"]
+    types: [completed]
+    branches: [main]
+  # "Run workflow" button: bump to a tag you choose, e.g. to redo a missed bump.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (sha-xxxxxxx). Empty = current main."
+        required: false
+        default: ""
+
+# This workflow never touches this repo's contents with write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open deploy PR in homelab-k8s-private
+    # Only after a successful publish of main (push or manual run on main).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      # Secrets cannot be used in `if:` directly, so test them here once.
+      - name: Check that the deploy bot is configured
+        id: cfg
+        env:
+          CLIENT_ID: ${{ vars.DEPLOY_BOT_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY != '' }}
+        run: |
+          if [ -n "$CLIENT_ID" ] && [ "$HAS_KEY" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy bump skipped::Deploy bot not configured yet (DEPLOY_BOT_CLIENT_ID / DEPLOY_BOT_PRIVATE_KEY). See docs/deploy.md."
+          fi
+
+      # The tag the Image workflow just pushed: sha- plus the first seven
+      # characters of the commit it built (docker/metadata-action format=short).
+      - name: Work out the image tag
+        id: tag
+        if: steps.cfg.outputs.configured == 'true'
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          tag="${INPUT_TAG:-sha-${RUN_SHA:0:7}}"
+          if ! [[ "$tag" =~ ^sha-[0-9a-f]{7}$ ]]; then
+            echo "::error::'$tag' is not a sha-xxxxxxx tag"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a short-lived token for homelab-k8s-private only
+        id: app
+        if: steps.cfg.outputs.configured == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.DEPLOY_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY }}
+          owner: sixOfOne
+          repositories: homelab-k8s-private
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check out homelab-k8s-private
+        if: steps.cfg.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sixOfOne/homelab-k8s-private
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+          path: homelab-k8s-private
+
+      - name: Bump newTag and open the PR
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: homelab-k8s-private
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.workflow_run.head_sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          file=dutch-blitz/overlay/app/kustomization.yaml
+          current=$(sed -nE 's/^ *newTag: *(sha-[0-9a-f]+) *$/\1/p' "$file")
+          if [ "$(grep -c 'newTag:' "$file")" != 1 ] || [ -z "$current" ]; then
+            echo "::error::expected exactly one 'newTag: sha-...' line in $file"; exit 1
+          fi
+          if [ "$current" = "$TAG" ]; then
+            echo "::notice::Already at $TAG, nothing to do."; exit 0
+          fi
+          branch="deploy/dutch-blitz-$TAG"
+          open_pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open_pr" ]; then
+            echo "::notice::A PR for $TAG is already open."; exit 0
+          fi
+          sed -i -E "s/^( *newTag: *)sha-[0-9a-f]+ *$/\1$TAG/" "$file"
+          git diff --stat
+          bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Deploy dutch-blitz $TAG"
+          git push --force-with-lease origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Deploy dutch-blitz $TAG" \
+            --body "Bumps the Dutch Blitz image from \`$current\` to \`$TAG\`.
+
+          Built from $SOURCE_URL (run $RUN_URL).
+
+          Merging this PR does **not** deploy by itself. After merging, sync the \`dutch-blitz\` app in Argo CD (manual sync). The Deployment uses Recreate, so expect a short outage: sync between games."
