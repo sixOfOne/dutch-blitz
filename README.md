@@ -152,7 +152,18 @@ Each score form and the Undo button also carry the round count the page showed. 
 
 ## Homelab deploys
 
-The homelab cluster is deployed by Argo CD from `sixOfOne/homelab-k8s`, not from this repo. After an image publishes from main, a "Deploy dutch-blitz sha-xxxxxxx" PR appears in the private homelab repo; merge it, then sync in Argo CD. Details and the one-time bot setup: [docs/deploy.md](docs/deploy.md).
+The homelab k3s cluster is deployed by **Argo CD** from the homelab repos, not from this repo. This repo only builds the image.
+
+1. Merge a PR here that changes the app. The **Image** workflow publishes `ghcr.io/sixofone/dutch-blitz:sha-xxxxxxx`.
+2. The **Deploy bump** workflow ([deploy-bump.yml](.github/workflows/deploy-bump.yml)) runs after Image succeeds. It uses a GitHub App token limited to the private homelab repo, checks that the image tag exists in ghcr, and opens a PR titled **"Deploy dutch-blitz sha-xxxxxxx"** in `sixOfOne/homelab-k8s-private` that changes `newTag`.
+3. Review and merge that PR.
+4. In Argo CD, read the diff of the `dutch-blitz` app and sync it by hand.
+
+The public base manifests are in `sixOfOne/homelab-k8s` (`workloads/dutch-blitz`), and the real values and the image tag are in the private repo. The `k8s/` directory here is **kept for reference only** and is no longer applied. The full flow, rollback, and the one-time bot setup are in [docs/deploy.md](docs/deploy.md).
+
+## Static assets and caching
+
+Cloudflare caches `/static/*` for four hours, so after a CSS or JavaScript change visitors could keep the old file. The templates link static files through `static_url()` (`app/static_urls.py`), which appends `?v=` plus the first 10 hex digits of the file's SHA-256. Cloudflare keeps the query string in its cache key, so a changed file gets a new link and a fresh copy is fetched right after the deploy, with no cache purge. The stylesheet, scripts and favicon all use it.
 
 ## The scorekeeper image
 
@@ -434,6 +445,8 @@ app/store.py       SQLite, owners, invite links, and claimed seats
 app/views.py       totals and the words on the page
 app/templates/     server-rendered HTML
 app/static/        CSS, score form, and Clerk cookie refresh
+app/live.py        in-memory hub for live score updates (Server-Sent Events)
+app/static_urls.py cache-busting ?v= hashes for static files
 src/dutch_blitz_host/  game-night CLI (apply, configure, backup, destroy, idle shutdown)
 Dockerfile         scorekeeper image, published to ghcr.io/sixofone/dutch-blitz
 terraform/         EC2 host, cloud-init, and blitz A record, destroyed by down; looks up the instance profile
@@ -449,6 +462,9 @@ docs/repo-security.md  GitHub settings to turn on by hand, and what each one sto
 .github/workflows/ci.yml  ruff, mypy, pytest, tflint, and terraform validate
 .github/workflows/game-night.yml  workflow_dispatch up, down, backup, and status
 .github/workflows/image.yml  build the image; push it on main
+.github/workflows/deploy-bump.yml  open a deploy PR in the private homelab repo
+docs/deploy.md     homelab deploy flow through Argo CD, and the deploy bot setup
+k8s/               old homelab manifests, kept for reference only (moved to homelab-k8s)
 .github/dependabot.yml  weekly pull requests for dependency updates
 SECURITY.md        how to report a vulnerability in private
 tests/             pytest
