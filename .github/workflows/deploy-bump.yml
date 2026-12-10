@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag to deploy (sha-xxxxxxx). Empty = current main."
+        description: "Image tag to deploy (sha-xxxxxxx). Empty = the image from the latest successful Image run on main."
         required: false
         default: ""
 
@@ -51,6 +51,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read   # to find the latest successful Image run on main
 
     steps:
       # Secrets cannot be used in `if:` directly, so test them here once.
@@ -67,24 +68,62 @@ jobs:
             echo "::notice title=Deploy bump skipped::Deploy bot not configured yet (DEPLOY_BOT_CLIENT_ID / DEPLOY_BOT_PRIVATE_KEY). See docs/deploy.md."
           fi
 
-      # The tag the Image workflow just pushed: sha- plus the first seven
-      # characters of the commit it built (docker/metadata-action format=short).
+      # Which image tag to deploy:
+      #   * explicit `tag` input (manual run)                -> that tag
+      #   * triggered by the Image workflow (workflow_run)  -> the commit Image built
+      #   * manual run with no input                        -> the commit of the latest
+      #     successful Image run on main (NOT the current head of main, which may be a
+      #     docs-only commit that never produced an image)
       - name: Work out the image tag
         id: tag
         if: steps.cfg.outputs.configured == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          tag="${INPUT_TAG:-sha-${RUN_SHA:0:7}}"
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"; src="tag input"
+          elif [ "$EVENT_NAME" = "workflow_run" ]; then
+            tag="sha-${RUN_SHA:0:7}"; src="Image workflow run"
+          else
+            sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow image.yml \
+              --branch main --status success --limit 20 \
+              --json headSha,event \
+              --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].headSha // empty')
+            if [ -z "$sha" ]; then
+              echo "::notice title=Deploy bump skipped::No successful Image run on main found."; exit 0
+            fi
+            tag="sha-${sha:0:7}"; src="latest successful Image run on main"
+          fi
+          echo "tag source: $src"
           if ! [[ "$tag" =~ ^sha-[0-9a-f]{7}$ ]]; then
             echo "::error::'$tag' is not a sha-xxxxxxx tag"; exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      # Never propose a tag that was not published. The image is public, so
+      # this needs no credentials and no extra token permissions.
+      - name: Check that the image exists in ghcr.io
+        id: img
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -uo pipefail
+          if docker manifest inspect "ghcr.io/sixofone/dutch-blitz:$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "ghcr.io/sixofone/dutch-blitz:$TAG exists"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy bump skipped::ghcr.io/sixofone/dutch-blitz:$TAG does not exist. No PR opened."
+          fi
+
       - name: Mint a short-lived token for homelab-k8s-private only
         id: app
-        if: steps.cfg.outputs.configured == 'true'
+        if: steps.img.outputs.exists == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.DEPLOY_BOT_CLIENT_ID }}
@@ -95,7 +134,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Check out homelab-k8s-private
-        if: steps.cfg.outputs.configured == 'true'
+        if: steps.img.outputs.exists == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sixOfOne/homelab-k8s-private
@@ -104,7 +143,7 @@ jobs:
           path: homelab-k8s-private
 
       - name: Bump newTag and open the PR
-        if: steps.cfg.outputs.configured == 'true'
+        if: steps.img.outputs.exists == 'true'
         working-directory: homelab-k8s-private
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
