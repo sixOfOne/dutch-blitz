@@ -112,3 +112,49 @@ resource "aws_s3_bucket_versioning" "backups" {
     status = "Enabled"
   }
 }
+
+# Light retention for a family game (decided Dec 16, 2026): keep backups for
+# 14 days, then remove them. Old versions go 7 days after they stop being
+# current. No need to change the backup CronJob. Serious projects get the
+# tiered 7/90/365-day setup instead.
+#
+# AWS will not put expired_object_delete_marker in the same expiration block
+# as days, so cleaning up leftover delete markers takes a second rule.
+resource "aws_s3_bucket_lifecycle_configuration" "backups" {
+  count  = var.enable_aws ? 1 : 0
+  bucket = aws_s3_bucket.backups[0].id
+
+  rule {
+    id     = "light-retention"
+    status = "Enabled"
+
+    # Empty filter: the rule covers the whole bucket.
+    filter {}
+
+    expiration {
+      days = 14
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 7
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+
+  rule {
+    id     = "clean-expired-delete-markers"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+
+  # Versioning must be on before noncurrent expiration means anything.
+  depends_on = [aws_s3_bucket_versioning.backups]
+}
