@@ -182,6 +182,69 @@
     return "0";
   };
 
+  const boundOf = function (input, attr, fallback) {
+    const raw = input.getAttribute(attr);
+    if (raw === null || raw === "") {
+      return fallback;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : fallback;
+  };
+
+  const currentCount = function (input) {
+    const text = input.value.trim();
+    if (text === "") {
+      return boundOf(input, "min", 0);
+    }
+    const value = Number(text);
+    return Number.isFinite(value) ? value : boundOf(input, "min", 0);
+  };
+
+  const refreshStepper = function (stepper) {
+    const input = stepper.querySelector("input");
+    if (!input) {
+      return;
+    }
+    const min = boundOf(input, "min", 0);
+    const max = boundOf(input, "max", Number.POSITIVE_INFINITY);
+    const value = currentCount(input);
+    stepper.querySelectorAll("[data-step]").forEach(function (button) {
+      const delta = Number(button.getAttribute("data-step"));
+      button.disabled = delta < 0 ? value <= min : value >= max;
+    });
+  };
+
+  const applyStep = function (input, delta) {
+    const min = boundOf(input, "min", 0);
+    const max = boundOf(input, "max", Number.POSITIVE_INFINITY);
+    let next = currentCount(input) + delta;
+    if (next < min) {
+      next = min;
+    }
+    if (next > max) {
+      next = max;
+    }
+    input.value = String(next);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  document.querySelectorAll(".stepper").forEach(function (stepper) {
+    const input = stepper.querySelector("input");
+    if (!input) {
+      return;
+    }
+    refreshStepper(stepper);
+    input.addEventListener("input", function () {
+      refreshStepper(stepper);
+    });
+    stepper.querySelectorAll("[data-step]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        applyStep(input, Number(button.getAttribute("data-step")));
+      });
+    });
+  });
+
   document.querySelectorAll("[data-score-row]").forEach(function (row) {
     const dutch = row.querySelector("[data-dutch]");
     const blitz = row.querySelector("[data-blitz]");

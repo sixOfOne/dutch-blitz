@@ -80,6 +80,18 @@ def parse_target(raw: str) -> int:
     return validate_target(int(text))
 
 
+def validate_name(raw: str) -> str:
+    """Clean one player name: collapse whitespace, require text, cap length."""
+    if not isinstance(raw, str):
+        raise ScoringError("Player names must be text.")
+    name = " ".join(raw.split())
+    if not name:
+        raise ScoringError("Enter a player name.")
+    if len(name) > MAX_NAME_LENGTH:
+        raise ScoringError(f"Player names must be {MAX_NAME_LENGTH} characters or fewer.")
+    return name
+
+
 def validate_players(names: Sequence[str]) -> list[str]:
     """Clean names and require 2–8 distinct players.
 

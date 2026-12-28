@@ -209,6 +209,29 @@ def _register_routes(app: FastAPI) -> None:
             return _forbidden(request, game_id, exc.message)
         return RedirectResponse(url=f"/games/{game_id}", status_code=303)
 
+    @app.post("/games/{game_id}/players/{player_id}/rename")
+    async def rename_player(request: Request, game_id: int, player_id: int) -> Response:
+        form = await request.form()
+        raw_name = form.get("name")
+        name_text = raw_name if isinstance(raw_name, str) else ""
+        user = _user(request)
+        try:
+            _store(request).rename_player(game_id, player_id, name_text, owner_id=user)
+            _hub(request).publish(game_id)
+        except NotFoundError:
+            return _missing(request)
+        except ForbiddenError as exc:
+            return _forbidden(request, game_id, exc.message)
+        except ScoringError as exc:
+            return _game_or_missing(
+                request,
+                game_id,
+                error=exc.message,
+                status_code=400,
+                rename_draft={str(player_id): name_text},
+            )
+        return RedirectResponse(url=f"/games/{game_id}", status_code=303)
+
     @app.post("/games/{game_id}/seats/{player_id}/claim")
     def claim_seat(request: Request, game_id: int, player_id: int) -> Response:
         user = _user(request)
@@ -397,19 +420,25 @@ def _game_page(
     error: str | None = None,
     draft: dict | None = None,
     editing: bool = False,
+    rename_draft: dict[str, str] | None = None,
     status_code: int = 200,
 ) -> Response:
     user = _user(request)
     is_owner = _is_owner(game, user)
     you = next((player for player in game.players if player.user_id == user), None)
+    view = present(game)
+    for player in view.players:
+        stored = next((row for row in game.players if row.id == player.id), None)
+        player.can_rename = is_owner or (stored is not None and stored.user_id == user)
     return _render(
         request,
         "game.html",
         {
-            "game": present(game),
+            "game": view,
             "error": error,
             "draft": draft or {},
             "editing": editing,
+            "rename_draft": rename_draft or {},
             "live_version": game_version(game),
             "is_owner": is_owner,
             "your_name": None if you is None else you.name,
@@ -452,11 +481,20 @@ def _forbidden(request: Request, game_id: int, message: str) -> Response:
     return _game_page(request, game, error=message, status_code=403)
 
 
-def _game_or_missing(request: Request, game_id: int, *, error: str, status_code: int) -> Response:
+def _game_or_missing(
+    request: Request,
+    game_id: int,
+    *,
+    error: str,
+    status_code: int,
+    rename_draft: dict[str, str] | None = None,
+) -> Response:
     game = _store(request).get_game(game_id, _user(request))
     if game is None:
         return _missing(request)
-    return _game_page(request, game, error=error, status_code=status_code)
+    return _game_page(
+        request, game, error=error, rename_draft=rename_draft, status_code=status_code
+    )
 
 
 def _invite_page(

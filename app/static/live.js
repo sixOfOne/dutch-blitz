@@ -51,11 +51,30 @@
     return document.querySelectorAll("[data-dutch], [data-blitz]");
   };
 
+  var renameInputs = function () {
+    return document.querySelectorAll("[data-rename-name]");
+  };
+
+  var renameInProgress = function () {
+    var busy = false;
+    renameInputs().forEach(function (input) {
+      var details = input.closest("details");
+      if (input === document.activeElement || (details && details.open)) {
+        busy = true;
+      }
+    });
+    return busy;
+  };
+
   // True when reloading could lose something: a number in a score box, a
-  // score box with the cursor in it, a recent keystroke, or a save in flight.
+  // score box with the cursor in it, a rename being typed, a recent
+  // keystroke, or a save in flight.
   var isBusy = function () {
     var now = Date.now();
     if (editing || now - submittedAt < SUBMIT_GRACE_MS || now - lastTyped < TYPING_GRACE_MS) {
+      return true;
+    }
+    if (renameInProgress()) {
       return true;
     }
     var busy = false;
@@ -258,7 +277,11 @@
   }
 
   document.addEventListener("input", function (event) {
-    if (event.target && event.target.matches && event.target.matches("[data-dutch], [data-blitz]")) {
+    if (
+      event.target &&
+      event.target.matches &&
+      event.target.matches("[data-dutch], [data-blitz], [data-rename-name]")
+    ) {
       lastTyped = Date.now();
     }
   });
