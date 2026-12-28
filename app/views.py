@@ -151,6 +151,7 @@ class PlayerView:
     deck_color: str | None = None
     deck_icon: str | None = None
     deck_text: str = ""
+    can_rename: bool = False
 
 
 @dataclass

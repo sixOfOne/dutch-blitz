@@ -41,7 +41,7 @@ pip install -r requirements.txt -r requirements-dev.txt -r requirements-host.txt
 pytest
 ```
 
-The tests cover negative round scores, running totals, the default target and a custom target, the 2-player and 8-player limits, ties, saved history, undo, editing the last round, sign-in enforcement, invite links, deck color and icon, the migration that adds those columns, and that an outsider cannot see a game. Token checks in tests are stubbed, so the suite does not call Clerk.
+The tests cover negative round scores, running totals, the default target and a custom target, the 2-player and 8-player limits, ties, saved history, undo, editing the last round, renaming a player after the game has started, sign-in enforcement, invite links, deck color and icon, the migration that adds those columns, and that an outsider cannot see a game. Token checks in tests are stubbed, so the suite does not call Clerk.
 
 ## Continuous integration
 

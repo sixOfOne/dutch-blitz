@@ -15,6 +15,7 @@ from app.scoring import (
     DEFAULT_TARGET,
     outcome,
     round_score,
+    validate_name,
     validate_target,
 )
 
@@ -241,6 +242,49 @@ class GameStore:
                 (token, game_id),
             )
         return token
+
+    def rename_player(self, game_id: int, player_id: int, name: str, *, owner_id: str) -> Game:
+        """Change a player's display name after the game has started.
+
+        The owner may rename anyone. A player who claimed a seat may rename
+        that seat. Names follow the same rules as game creation: trimmed,
+        non-empty, at most 40 characters, and unique in the game ignoring case.
+        """
+        user = require_owner_id(owner_id)
+        cleaned = validate_name(name)
+        with self._transaction() as conn:
+            _game_row, players, role = self._access(conn, game_id, user)
+            target = next((player for player in players if player.id == player_id), None)
+            if target is None:
+                raise ScoringError("That seat isn't in this game.")
+            if role != "owner" and target.user_id != user:
+                raise ForbiddenError(
+                    "You can rename yourself. Only the person who started this game "
+                    "can rename anyone."
+                )
+            for player in players:
+                if player.id != player_id and player.name.casefold() == cleaned.casefold():
+                    raise ScoringError(f"{cleaned} is already in this game.")
+            if target.name != cleaned:
+                try:
+                    updated = conn.execute(
+                        """
+                        UPDATE players
+                        SET name = ?
+                        WHERE id = ? AND game_id = ?
+                        """,
+                        (cleaned, player_id, game_id),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise ScoringError(
+                        "That player name could not be saved. Use a different name for each player."
+                    ) from exc
+                if updated.rowcount != 1:
+                    raise ScoringError("Could not save that player name.")
+        game = self.get_game(game_id, user)
+        if game is None:
+            raise NotFoundError("That game isn't in the score book.")
+        return game
 
     def revoke_seat(self, game_id: int, player_id: int, *, owner_id: str) -> None:
         """Unlink the account on a seat. The seat can be claimed again. Owner only."""

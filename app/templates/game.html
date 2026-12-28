@@ -21,6 +21,17 @@
       {% if face.text %}{{ ui.deck_badge(face) }}{% endif %}
       <span class="chip-name">{{ player.name }}{% if player.tag %} <span class="tag">{{ player.tag }}</span>{% endif %}</span>
       <span class="chip-score{% if player.total > 0 %} pos{% elif player.total < 0 %} neg{% endif %}">{{ player.total_label }}</span>
+      {% if player.can_rename %}
+      <details class="rename"{% if player.id|string in rename_draft %} open{% endif %}>
+        <summary>Rename</summary>
+        <form method="post" action="/games/{{ game.id }}/players/{{ player.id }}/rename" autocomplete="off">
+          <label>New name
+            <input data-rename-name name="name" maxlength="{{ MAX_NAME_LENGTH }}" required value="{{ rename_draft.get(player.id|string, player.name) }}" autocapitalize="words">
+          </label>
+          <button class="secondary" type="submit">Save name</button>
+        </form>
+      </details>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -46,10 +57,18 @@
         <span class="who-total">{{ player.total_label }}</span>
       </div>
       <label>Dutch cards
-        <input data-dutch type="number" inputmode="numeric" min="0" max="{{ MAX_DUTCH_CARDS }}" step="1" required name="dutch_{{ player.id }}" value="{{ entered.get('dutch', '') }}">
+        <span class="stepper">
+          <button class="step-btn" type="button" data-step="-1" aria-label="Fewer Dutch cards for {{ player.name }}">−</button>
+          <input data-dutch type="number" inputmode="numeric" min="0" max="{{ MAX_DUTCH_CARDS }}" step="1" required name="dutch_{{ player.id }}" value="{{ entered.get('dutch', '') }}">
+          <button class="step-btn" type="button" data-step="1" aria-label="More Dutch cards for {{ player.name }}">+</button>
+        </span>
       </label>
       <label>Blitz left
-        <input data-blitz type="number" inputmode="numeric" min="0" max="{{ MAX_BLITZ_LEFT }}" step="1" required name="blitz_{{ player.id }}" value="{{ entered.get('blitz', '') }}">
+        <span class="stepper">
+          <button class="step-btn" type="button" data-step="-1" aria-label="Fewer Blitz cards left for {{ player.name }}">−</button>
+          <input data-blitz type="number" inputmode="numeric" min="0" max="{{ MAX_BLITZ_LEFT }}" step="1" required name="blitz_{{ player.id }}" value="{{ entered.get('blitz', '') }}">
+          <button class="step-btn" type="button" data-step="1" aria-label="More Blitz cards left for {{ player.name }}">+</button>
+        </span>
       </label>
       <p class="preview" data-preview aria-live="polite">—</p>
     </div>
@@ -116,7 +135,7 @@
 {% if is_owner %}
 <section class="card" id="share">
   <h2>Share this game</h2>
-  <p class="help">Send the link to the other people at the table. After they sign in, they pick an open seat. Anyone in the game can enter rounds. Only you can undo a round, fix the last round, or change this link.</p>
+  <p class="help">Send the link to the other people at the table. After they sign in, they pick an open seat. Anyone in the game can enter rounds. Only you can undo a round, fix the last round, rename any player, or change this link.</p>
   {% if share.url %}
   <label>Invite link
     <input class="share-url" readonly value="{{ share.url }}">
@@ -160,7 +179,7 @@
   </ul>
 </section>
 {% elif your_name %}
-<p class="help share-note">Anyone in the game can enter a round. Only the person who started it can undo a round, fix the last round, or change the invite.</p>
+<p class="help share-note">Anyone in the game can enter a round. You can rename yourself. Only the person who started it can undo a round, fix the last round, rename anyone, or change the invite.</p>
 {% endif %}
 {% endblock %}
 {% block scripts %}

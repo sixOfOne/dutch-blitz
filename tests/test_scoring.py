@@ -12,6 +12,7 @@ from app.scoring import (
     parse_count,
     parse_target,
     round_score,
+    validate_name,
     validate_players,
     validate_target,
     winners,
@@ -128,6 +129,17 @@ def test_a_negative_leader_is_not_a_winner():
     tied = outcome({"Ada": -2, "Bo": -2}, 75)
     assert tied.leaders == ("Ada", "Bo")
     assert tied.finished is False
+
+
+def test_validate_name_trims_and_rejects_blank_or_long_names():
+    assert validate_name("  Ada   Lovelace ") == "Ada Lovelace"
+    assert validate_name("A" * 40) == "A" * 40
+    with pytest.raises(ScoringError, match="Enter a player name"):
+        validate_name("   ")
+    with pytest.raises(ScoringError, match="40"):
+        validate_name("A" * 41)
+    with pytest.raises(ScoringError, match="text"):
+        validate_name(12)  # type: ignore[arg-type]
 
 
 def test_player_limits_accept_two_and_eight_and_reject_the_rest():

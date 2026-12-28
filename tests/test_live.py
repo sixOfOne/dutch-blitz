@@ -71,7 +71,9 @@ def test_version_changes_with_everything_the_page_shows(tmp_path):
     store.revoke_seat(game_id, ids["Bo"], owner_id=OWNER)
     # Removing the seat puts the game back exactly as it was before Bo joined.
     assert version_of(store, game_id) in seen
-    assert len(seen) == 6
+    store.rename_player(game_id, ids["Ada"], "Adele", owner_id=OWNER)
+    seen.add(version_of(store, game_id))
+    assert len(seen) == 7
 
     # Undoing a round returns to a state this page has already shown.
     before = version_of(store, game_id)
@@ -333,7 +335,8 @@ def test_routes_announce_changes_to_the_hub(client):
     assert post(f"/seats/{ada}/claim") == 303
     assert post(f"/seats/{ada}/revoke") == 303
     assert post("/undo", {"round_count": "1"}) == 303
-    assert published == [game_id] * 6
+    assert post(f"/players/{ada}/rename", {"name": "Adele"}) == 303
+    assert published == [game_id] * 7
 
     # A refused change announces nothing.
     published.clear()
