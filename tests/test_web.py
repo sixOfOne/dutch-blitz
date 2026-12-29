@@ -240,7 +240,26 @@ def test_deck_color_and_icon_show_on_the_scoreboard(client):
     assert "Red, Wheelbarrow" in home.text
 
 
-def test_same_deck_color_is_rejected_on_the_form(client):
+def test_same_color_with_a_different_picture_is_accepted(client):
+    created = client.post(
+        "/games",
+        data={
+            "target_score": "75",
+            "player_name": ["Ada", "Bo"],
+            "player_color_1": "red",
+            "player_icon_1": "carriage",
+            "player_color_2": "red",
+            "player_icon_2": "plow",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303, created.text
+    page = client.get(created.headers["location"])
+    assert "Red, Carriage" in page.text
+    assert "Red, Plow" in page.text
+
+
+def test_same_deck_pair_is_rejected_on_the_form(client):
     rejected = client.post(
         "/games",
         data={
@@ -249,15 +268,15 @@ def test_same_deck_color_is_rejected_on_the_form(client):
             "player_color_1": "green",
             "player_icon_1": "pump",
             "player_color_2": "green",
-            "player_icon_2": "carriage",
+            "player_icon_2": "pump",
         },
         follow_redirects=False,
     )
     assert rejected.status_code == 400
-    assert "Green is already chosen" in rejected.text
+    assert "Green pump is already taken" in rejected.text
     assert 'value="Ada"' in rejected.text
     assert 'name="player_color_1" value="green" data-default-icon="pump" checked' in rejected.text
-    assert 'name="player_icon_2" value="carriage" checked' in rejected.text
+    assert 'name="player_icon_2" value="pump" checked' in rejected.text
     assert "Current games" not in client.get("/").text
 
 

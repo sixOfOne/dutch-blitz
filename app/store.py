@@ -186,6 +186,11 @@ class GameStore:
                         (game_id, name, seat, color, icon),
                     )
             except sqlite3.IntegrityError as exc:
+                detail = str(exc).lower()
+                if "deck_color" in detail or "deck_icon" in detail:
+                    raise ScoringError(
+                        "That deck is already taken. Each color and picture pair can be used once."
+                    ) from exc
                 raise ScoringError(
                     "Those player names could not be saved. Use a different name for each player."
                 ) from exc
@@ -561,6 +566,34 @@ class GameStore:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_games_owner ON games(owner_id)")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_games_invite ON games(invite_token)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_players_user ON players(user_id)")
+        self._ensure_deck_pair_index(conn)
+
+    def _ensure_deck_pair_index(self, conn: sqlite3.Connection) -> None:
+        """Keep one color-and-picture pair per game, without rewriting old rows.
+
+        Games saved before this index already used each color once, so the
+        pair is unique too. If a file somehow has the same pair twice, the
+        index is skipped and the existing rows stay readable.
+        """
+        duplicate = conn.execute(
+            """
+            SELECT 1
+            FROM players
+            WHERE deck_color IS NOT NULL AND deck_icon IS NOT NULL
+            GROUP BY game_id, deck_color, deck_icon
+            HAVING COUNT(*) > 1
+            LIMIT 1
+            """
+        ).fetchone()
+        if duplicate is not None:
+            return
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_players_game_deck
+            ON players(game_id, deck_color, deck_icon)
+            WHERE deck_color IS NOT NULL AND deck_icon IS NOT NULL
+            """
+        )
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, isolation_level=None)

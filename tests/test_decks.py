@@ -66,6 +66,30 @@ def test_assign_decks_fills_the_official_icon_and_keeps_an_override():
     ]
 
 
-def test_assign_decks_rejects_a_repeated_color():
-    with pytest.raises(ScoringError, match="Navy blue is already chosen"):
-        assign_decks(["Ada", "Bo"], colors=["navy", "navy"], icons=["wheelbarrow", "hat"])
+def test_assign_decks_allows_the_same_color_with_different_pictures():
+    assigned = assign_decks(
+        ["Ada", "Bo"],
+        colors=["red", "red"],
+        icons=["carriage", "plow"],
+    )
+    assert assigned == [
+        ("Ada", "red", "carriage"),
+        ("Bo", "red", "plow"),
+    ]
+
+
+def test_assign_decks_allows_the_same_picture_with_different_colors():
+    assigned = assign_decks(
+        ["Ada", "Bo"],
+        colors=["red", "blue"],
+        icons=["plow", "plow"],
+    )
+    assert assigned == [
+        ("Ada", "red", "plow"),
+        ("Bo", "blue", "plow"),
+    ]
+
+
+def test_assign_decks_rejects_the_same_color_and_picture():
+    with pytest.raises(ScoringError, match="Red carriage is already taken"):
+        assign_decks(["Ada", "Bo"], colors=["red", "RED"], icons=["carriage", "carriage"])
