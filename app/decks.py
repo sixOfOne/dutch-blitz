@@ -13,7 +13,9 @@ packs (https://dutchblitz.com/products/dutch-blitz-sticker-pack):
 The blue expansion uses the same four original icons with the colors
 switched. The maker describes the switch but does not publish which icon
 lands on which color, so those decks are not a second set of defaults.
-A player can still change the icon after picking a color.
+A player can still change the icon after picking a color. Color and
+picture are independent: two players may share a color, or share a
+picture, as long as they do not share both.
 
 The drawings are original geometric glyphs. They are not the card art.
 """
@@ -189,8 +191,9 @@ def assign_decks(
 
     Trailing blank name rows are dropped together with the color and icon
     on that row. An empty icon on a known color becomes that color's icon.
-    Two players cannot share a color. Empty colors are allowed so a game
-    saved without decks still has a shape the form can submit.
+    Two players cannot share the same color and picture together. Empty
+    colors are allowed so a game saved without decks still has a shape
+    the form can submit.
     """
     if isinstance(names, str) or not isinstance(names, Sequence):
         validate_players(names)
@@ -205,7 +208,7 @@ def assign_decks(
 
     cleaned = validate_players(raw)
     resolved = [clean_deck(color, icon) for color, icon in zip(color_list, icon_list, strict=True)]
-    _reject_duplicate_colors(resolved)
+    reject_duplicate_decks(resolved)
     return [(name, color, icon) for name, (color, icon) in zip(cleaned, resolved, strict=True)]
 
 
@@ -222,15 +225,24 @@ def clean_deck(color: str | None, icon: str | None) -> tuple[str | None, str | N
     return color_id, icon_id
 
 
-def _reject_duplicate_colors(choices: Sequence[tuple[str | None, str | None]]) -> None:
-    seen: set[str] = set()
-    for color, _icon in choices:
-        if color is None or color not in seen:
-            if color is not None:
-                seen.add(color)
+def deck_pair_label(color: str, icon: str) -> str:
+    """Human label for one color-and-picture pair, such as 'Red plow'."""
+    color_label = COLOR_BY_ID[color].label
+    icon_label = ICON_BY_ID[icon].label
+    return f"{color_label} {icon_label.lower()}"
+
+
+def reject_duplicate_decks(choices: Sequence[tuple[str | None, str | None]]) -> None:
+    """Refuse two players who chose the same color and the same picture."""
+    seen: set[tuple[str, str]] = set()
+    for color, icon in choices:
+        if color is None or icon is None:
             continue
-        label = COLOR_BY_ID[color].label
-        raise ScoringError(f"{label} is already chosen. Each player needs a different deck color.")
+        pair = (color, icon)
+        if pair not in seen:
+            seen.add(pair)
+            continue
+        raise ScoringError(f"{deck_pair_label(color, icon)} is already taken.")
 
 
 def _align(values: Sequence[str | None] | None, length: int, *, invalid: str) -> list[str | None]:

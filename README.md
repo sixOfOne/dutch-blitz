@@ -412,7 +412,7 @@ The target is chosen only when the game is created. It must be a whole number fr
 
 Player names are trimmed. Upper and lower case do not make two different players. Empty name rows are ignored when they are at the end of the list; a blank in the middle is rejected.
 
-Each player on a new game can pick a deck color and icon. Choosing a color fills in that color's icon, and the icon can be changed. The same color cannot be used twice in one game. Lists, score rows, and the scoreboard show the icon and the color name together, so a deck is not identified by color alone.
+Each player on a new game can pick a deck color and icon. Choosing a color fills in that color's icon, and the icon can be changed. Color and picture are independent, so two players may share a color or a picture. The same color and picture together cannot be used twice in one game. Lists, score rows, and the scoreboard show the icon and the color name together, so a deck is not identified by color alone.
 
 The pairs are the ones named on the [official sticker packs](https://dutchblitz.com/products/dutch-blitz-sticker-pack): red carriage, blue plow, yellow pail, green pump, orange hat, navy blue wheelbarrow, pink water can, and purple butter churn. The sticker list spells the yellow symbol "Pale"; the [rules](https://dutchblitz.com/wp-content/uploads/Dutch_Blitz_Directions_Web.pdf) call it a pail. The blue expansion swaps those four symbols across the same colors, but the maker does not publish which symbol lands on which color, so those decks are not a second set of choices. Games saved before this change still open. Those players have no color or icon.
 

@@ -22,6 +22,27 @@
     return Boolean(name && name.value.trim());
   };
 
+  const pairKey = function (color, icon) {
+    if (!color || !icon) {
+      return "";
+    }
+    return color.value + ":" + icon.value;
+  };
+
+  const takenPairs = function (except) {
+    const taken = new Set();
+    document.querySelectorAll("[data-player-card]").forEach(function (card) {
+      if (card === except || !cardCounts(card)) {
+        return;
+      }
+      const key = pairKey(checkedIn(card, "player_color_"), checkedIn(card, "player_icon_"));
+      if (key) {
+        taken.add(key);
+      }
+    });
+    return taken;
+  };
+
   const takenColors = function (except) {
     const taken = new Set();
     document.querySelectorAll("[data-player-card]").forEach(function (card) {
@@ -73,13 +94,13 @@
       if (!cardCounts(card)) {
         return;
       }
-      const color = checkedIn(card, "player_color_");
-      if (!color) {
+      const key = pairKey(checkedIn(card, "player_color_"), checkedIn(card, "player_icon_"));
+      if (!key) {
         return;
       }
-      const list = groups.get(color.value) || [];
+      const list = groups.get(key) || [];
       list.push(card);
-      groups.set(color.value, list);
+      groups.set(key, list);
     });
     let message = "";
     groups.forEach(function (list) {
@@ -90,8 +111,9 @@
         card.classList.add("deck-clash");
       });
       if (!message) {
-        const label = labelOf(checkedIn(list[0], "player_color_"));
-        message = label + " is already chosen. Each player needs a different deck color.";
+        const colorLabel = labelOf(checkedIn(list[0], "player_color_"));
+        const iconLabel = labelOf(checkedIn(list[0], "player_icon_")).toLowerCase();
+        message = colorLabel + " " + iconLabel + " is already taken.";
       }
     });
     const warning = document.querySelector("[data-deck-warning]");
@@ -144,16 +166,34 @@
         return;
       }
       hidden.hidden = false;
-      const taken = takenColors(hidden);
+      const taken = takenPairs(hidden);
+      const usedColors = takenColors(hidden);
       let color = checkedIn(hidden, "player_color_");
-      if (!color || taken.has(color.value)) {
+      let icon = checkedIn(hidden, "player_icon_");
+      if (!color || !icon || taken.has(pairKey(color, icon))) {
         const options = hidden.querySelectorAll('input[name^="player_color_"]');
+        let chosen = null;
         for (let index = 0; index < options.length; index += 1) {
-          if (!taken.has(options[index].value)) {
-            options[index].checked = true;
-            applyDefaultIcon(hidden, options[index]);
+          const option = options[index];
+          const defaultIcon = option.getAttribute("data-default-icon") || "";
+          if (!usedColors.has(option.value) && !taken.has(option.value + ":" + defaultIcon)) {
+            chosen = option;
             break;
           }
+        }
+        if (!chosen) {
+          for (let index = 0; index < options.length; index += 1) {
+            const option = options[index];
+            const defaultIcon = option.getAttribute("data-default-icon") || "";
+            if (!taken.has(option.value + ":" + defaultIcon)) {
+              chosen = option;
+              break;
+            }
+          }
+        }
+        if (chosen) {
+          chosen.checked = true;
+          applyDefaultIcon(hidden, chosen);
         }
       }
       updateSummary(hidden);

@@ -277,14 +277,30 @@ def test_deck_color_and_icon_round_trip_and_default_icon(tmp_path):
     ]
 
 
-def test_duplicate_deck_color_is_rejected_and_not_saved(tmp_path):
+def test_same_color_with_different_pictures_is_saved(tmp_path):
     store = _store(tmp_path)
-    with pytest.raises(ScoringError, match="Red is already chosen"):
+    game_id = store.create_game(
+        ["Ada", "Bo"],
+        owner_id=OWNER,
+        colors=["red", "red"],
+        icons=["carriage", "plow"],
+    )
+    game = store.get_game(game_id, OWNER)
+    assert game is not None
+    assert [(player.deck_color, player.deck_icon) for player in game.players] == [
+        ("red", "carriage"),
+        ("red", "plow"),
+    ]
+
+
+def test_duplicate_deck_pair_is_rejected_and_not_saved(tmp_path):
+    store = _store(tmp_path)
+    with pytest.raises(ScoringError, match="Red carriage is already taken"):
         store.create_game(
             ["Ada", "Bo"],
             owner_id=OWNER,
             colors=["RED", "red"],
-            icons=["carriage", "pump"],
+            icons=["carriage", "carriage"],
         )
     assert store.list_games(OWNER) == []
     with pytest.raises(ScoringError, match="deck color"):
@@ -369,6 +385,69 @@ def test_saved_games_gain_deck_columns_without_losing_rows(tmp_path):
     assert original is not None
     assert [player.deck_color for player in original.players] == [None, None]
     assert [entry.score for entry in original.rounds[0].entries] == [2, 3]
+
+
+def test_deck_pair_index_is_added_and_blocks_a_direct_duplicate(tmp_path):
+    store = _store(tmp_path)
+    game_id = store.create_game(
+        ["Ada", "Bo"],
+        owner_id=OWNER,
+        colors=["red", "blue"],
+        icons=["carriage", "plow"],
+    )
+    with sqlite3.connect(store.db_path) as conn:
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(players)")}
+        assert "idx_players_game_deck" in indexes
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                UPDATE players
+                SET deck_color = 'red', deck_icon = 'carriage'
+                WHERE game_id = ? AND seat = 2
+                """,
+                (game_id,),
+            )
+
+
+def test_existing_duplicate_deck_pairs_still_open(tmp_path):
+    path = tmp_path / "dupes.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE games (
+                id INTEGER PRIMARY KEY,
+                target_score INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                owner_id TEXT,
+                invite_token TEXT
+            );
+            CREATE TABLE players (
+                id INTEGER PRIMARY KEY,
+                game_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                seat INTEGER NOT NULL,
+                user_id TEXT,
+                deck_color TEXT,
+                deck_icon TEXT
+            );
+            INSERT INTO games (target_score, created_at, status, owner_id)
+            VALUES (75, '2024-06-01T00:00:00+00:00', 'active', 'user_owner');
+            INSERT INTO players (game_id, name, seat, deck_color, deck_icon)
+            VALUES (1, 'Ada', 1, 'red', 'carriage'), (1, 'Bo', 2, 'red', 'carriage');
+            """
+        )
+    store = GameStore(str(path))
+    store.init()
+    game = store.get_game(1, OWNER)
+    assert game is not None
+    assert [(player.deck_color, player.deck_icon) for player in game.players] == [
+        ("red", "carriage"),
+        ("red", "carriage"),
+    ]
+    with sqlite3.connect(path) as conn:
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(players)")}
+    assert "idx_players_game_deck" not in indexes
 
 
 def test_owner_id_is_required(tmp_path):
